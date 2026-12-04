@@ -18,12 +18,12 @@ import java.util.regex.Pattern;
 public class GuideService extends AccessibilityService {
  static final String PDD=VersionGate.PACKAGE;
  // Prevent screenshot analysis on authentication, financial and personal-data forms.
- static final Pattern PRIVATE=Pattern.compile("(?i)(验证码|支付密码|银行卡|安全码|身份证|输入密码|短信验证|cvv|cvc|verification code|one.time password|card number|bank cards|credit/debit card|pay now|payment password|password|sign in|log in|phone number|iin|手机号|手机号码|收货人|详细地址|recipient|detailed address|consignee|add delivery address)");
+ static final Pattern PRIVATE=Pattern.compile("(?i)(验证码|支付密码|银行卡|安全码|身份证|输入密码|短信验证|cvv|cvc|verification code|one.time password|card number|bank cards|credit/debit card|pay now|payment password|password|sign in|log in|phone number|iin|手机号|手机号码|收货人|详细地址|recipient|detailed address|consignee)");
  final Handler handler=new Handler(Looper.getMainLooper());
  WindowManager wm; GuideData data; SharedPreferences prefs; MarkView marker; LinearLayout panel;
  TextView title, instruction, status; Button done, scan, pause; TextRecognizer ocr;
  boolean paused,busy,top,seen,finished,dirty=true; int generation,activeScenario=-1,activeStep=-1,seenWindow=-1;
- long session=-1,lastScan,lastSeen,clickTime; String clickLabel="",pendingKey=""; int pendingCount=0;
+ long session=-1,lastScan,lastSeen,clickTime; String clickLabel="",pendingKey=""; int pendingCount=0; Snapshot cachedOcr; long cachedAt; int cachedWindow=-1;
  final Runnable tick=new Runnable(){public void run(){try{refresh();}catch(RuntimeException e){hide();}handler.postDelayed(this,500);}};
  static class Label { final Rect rect; final String text; Label(Rect r,String t){rect=new Rect(r);text=t;} }
  static class Snapshot { final List<Label> labels=new ArrayList<>(); boolean secret=false; }
@@ -31,8 +31,8 @@ public class GuideService extends AccessibilityService {
  @Override public void onAccessibilityEvent(AccessibilityEvent e){
   if(!PDD.contentEquals(e.getPackageName()==null?"":e.getPackageName()))return;
   dirty=true;
-  if(e.getEventType()==AccessibilityEvent.TYPE_VIEW_CLICKED&&seen){String label=e.getContentDescription()==null?"":e.getContentDescription().toString();for(CharSequence q:e.getText())if(q!=null&&matches(q.toString(),current()))label=q.toString();if(matches(label,current())){clickLabel=label;clickTime=SystemClock.elapsedRealtime();}}
-  if(e.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||e.getEventType()==AccessibilityEvent.TYPE_VIEW_SCROLLED){generation++;if(marker!=null)marker.set(null,"");}
+  if(e.getEventType()==AccessibilityEvent.TYPE_VIEW_CLICKED&&seen&&!privateStep()){String label=e.getContentDescription()==null?"":e.getContentDescription().toString();for(CharSequence q:e.getText())if(q!=null&&matches(q.toString(),current()))label=q.toString();if(matches(label,current())){clickLabel=label;clickTime=SystemClock.elapsedRealtime();}}
+  if(e.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||e.getEventType()==AccessibilityEvent.TYPE_VIEW_SCROLLED){generation++;cachedOcr=null;if(marker!=null)marker.set(null,"");}
  }
  @Override public void onInterrupt(){hide();}
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -63,7 +63,7 @@ public class GuideService extends AccessibilityService {
  boolean contextOk(Snapshot s,JSONObject st){JSONArray a=st.optJSONArray("context");if(a==null||a.length()==0)return true;for(Label l:s.labels)if(contextLabel(l.text,st))return true;return false;}
  List<Label> targets(Snapshot s,JSONObject st){List<Label> out=new ArrayList<>();if(st==null||!contextOk(s,st))return out;for(Label l:s.labels)if(matches(l.text,st)){boolean dup=false;for(Label z:out)if(Math.abs(z.rect.centerX()-l.rect.centerX())<dp(30)&&Math.abs(z.rect.centerY()-l.rect.centerY())<dp(24)){dup=true;break;}if(!dup)out.add(l);}return out;}
  boolean privateStep(){return current().optBoolean("private")||current().optBoolean("manual");}
- void resetEvidence(){seen=false;seenWindow=-1;lastSeen=0;clickTime=0;clickLabel="";pendingKey="";pendingCount=0;dirty=true;generation++;}
+ void resetEvidence(){cachedOcr=null;seen=false;seenWindow=-1;lastSeen=0;clickTime=0;clickLabel="";pendingKey="";pendingCount=0;dirty=true;generation++;}
  void ensure(){
   if(panel!=null)return;
   marker=new MarkView();WindowManager.LayoutParams full=new WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);full.gravity=Gravity.TOP|Gravity.LEFT;wm.addView(marker,full);
@@ -101,8 +101,8 @@ public class GuideService extends AccessibilityService {
   long nextSession=prefs.getLong("session",0);
   if(nextSession!=session||activeScenario!=scenario()||activeStep!=step()){session=nextSession;activeScenario=scenario();activeStep=step();finished=false;paused=false;resetEvidence();}
   ensure();render();if(finished){status.setText("Все шаги сценария пройдены.");return;}if(paused)return;
-  Snapshot s=nodes(r);boolean moved=evaluate(s,r.getWindowId());if(moved)return;
-  if(!busy&&!privateStep()&&!s.secret&&dirty&&SystemClock.elapsedRealtime()-lastScan>1300){capture(r,s);}
+  Snapshot s=nodes(r);if(!s.secret&&!privateStep()&&cachedOcr!=null&&cachedWindow==r.getWindowId()&&SystemClock.elapsedRealtime()-cachedAt<1800){for(Label l:cachedOcr.labels)add(s,l.rect,l.text);}boolean moved=evaluate(s,r.getWindowId());if(moved)return;
+  if(!busy&&!privateStep()&&!s.secret&&(dirty||SystemClock.elapsedRealtime()-lastScan>2500)&&SystemClock.elapsedRealtime()-lastScan>1300){capture(r,s);}
  }
  boolean evaluate(Snapshot s,int window){
   JSONObject st=current(),next=steps().optJSONObject(step()+1);
@@ -133,12 +133,12 @@ public class GuideService extends AccessibilityService {
   try{takeScreenshotOfWindow(win,getMainExecutor(),new TakeScreenshotCallback(){
    public void onFailure(int code){busy=false;if(valid(token,win))status.setText("Снимок недоступен. Используйте выделенные элементы или текст шага.");}
    public void onSuccess(ScreenshotResult shot){Bitmap b=null;try(HardwareBuffer buf=shot.getHardwareBuffer()){if(!valid(token,win)){busy=false;return;}Bitmap hw=Bitmap.wrapHardwareBuffer(buf,shot.getColorSpace());if(hw!=null){b=hw.copy(Bitmap.Config.ARGB_8888,false);hw.recycle();}}catch(RuntimeException ignored){}if(b==null){busy=false;return;}
-    final Bitmap image=b;ocr.process(InputImage.fromBitmap(image,0)).addOnSuccessListener(t->{try{if(!valid(token,win))return;if(PRIVATE.matcher(t.getText()).find()){status.setText("Обнаружен чувствительный экран: снимок не используется. Следуйте подсказке вручную.");return;}Snapshot merged=nodes(root());if(merged.secret)return;for(Text.TextBlock block:t.getTextBlocks())for(Text.Line line:block.getLines()){Rect q=line.getBoundingBox();if(q!=null){Rect rr=new Rect(q);rr.offset(origin.left,origin.top);add(merged,rr,line.getText());}}evaluate(merged,win);}finally{image.recycle();busy=false;}}).addOnFailureListener(e->{image.recycle();busy=false;});
+    final Bitmap image=b;ocr.process(InputImage.fromBitmap(image,0)).addOnSuccessListener(t->{try{if(!valid(token,win))return;if(PRIVATE.matcher(t.getText()).find()){status.setText("Обнаружен чувствительный экран: снимок не используется. Следуйте подсказке вручную.");return;}Snapshot merged=nodes(root());if(merged.secret)return;for(Text.TextBlock block:t.getTextBlocks())for(Text.Line line:block.getLines()){Rect q=line.getBoundingBox();if(q!=null){Rect rr=new Rect(q);rr.offset(origin.left,origin.top);add(merged,rr,line.getText());}}cachedOcr=merged;cachedAt=SystemClock.elapsedRealtime();cachedWindow=win;evaluate(merged,win);}finally{image.recycle();busy=false;}}).addOnFailureListener(e->{image.recycle();busy=false;});
    }
   });}catch(RuntimeException e){busy=false;}
  }
  boolean valid(int token,int win){AccessibilityNodeInfo r=root();return token==generation&&panel!=null&&!paused&&!finished&&active()&&!privateStep()&&r!=null&&r.getWindowId()==win&&!nodes(r).secret;}
- void hide(){generation++;if(panel!=null){try{wm.removeView(panel);}catch(Exception ignored){}panel=null;}if(marker!=null){try{wm.removeView(marker);}catch(Exception ignored){}marker=null;}dirty=true;}
+ void hide(){cachedOcr=null;generation++;if(panel!=null){try{wm.removeView(panel);}catch(Exception ignored){}panel=null;}if(marker!=null){try{wm.removeView(marker);}catch(Exception ignored){}marker=null;}dirty=true;}
  @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);hide();if(ocr!=null)ocr.close();super.onDestroy();}
  class MarkView extends View{
   Rect rect;String label="";final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
