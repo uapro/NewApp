@@ -251,7 +251,9 @@ jobs:
           unzip -q source.zip
           rm source.zip
       - name: Install Android SDK command-line tools
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4.0.3
+        with:
+          packages: 'platform-tools'
       - name: SDK components
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'platform-tools'
       - name: Build
