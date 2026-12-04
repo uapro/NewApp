@@ -1,4 +1,4 @@
-# Pinduoduo Assistant 8.34.0 v1.2: instruction wizard; no screenshots or account data.
+# Pinduoduo Assistant 8.34.0 v1.3: first order wizard; no screenshots or account data.
 name: Build Pinduoduo Assistant APK
 on:
   push:
@@ -255,6 +255,7 @@ jobs:
         run: |
           python3 wizard/upgrade.py
           cp wizard/GuideService.java app/src/main/java/kz/pdd/assistant/GuideService.java
+          python3 wizard/first_order.py
           grep 'versionName' app/build.gradle
       - name: Install Android SDK command-line tools
         uses: android-actions/setup-android@v4.0.3
@@ -268,10 +269,10 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
           mkdir -p output
-          cp app/build/outputs/apk/debug/app-debug.apk output/Pinduoduo_Assistant_8.34.0_v1.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk output/Pinduoduo_Assistant_8.34.0_v1.3.apk
           (cd output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: Pinduoduo_Assistant_8.34.0_v1.2_APK
+          name: Pinduoduo_Assistant_8.34.0_v1.3_APK
           path: output/
           if-no-files-found: error
